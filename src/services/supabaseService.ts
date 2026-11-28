@@ -911,23 +911,6 @@ export class SupabaseService {
     return map
   }
 
-  static async getPerishableShelfLife(): Promise<Record<string, number>> {
-    const { data, error } = await supabase
-      .from('perishable_shelf_life')
-      .select('product_type, shelf_life_days')
-    if (error) {
-      console.warn('perishable_shelf_life fetch failed:', error.message)
-      return {}
-    }
-    const map: Record<string, number> = {}
-    for (const row of data || []) {
-      if (row.product_type && typeof row.shelf_life_days === 'number') {
-        map[row.product_type] = row.shelf_life_days
-      }
-    }
-    return map
-  }
-
   static async getProductTypeTranslations(): Promise<{ ruToPt: Record<string, string>; ptToRu: Record<string, string> }> {
     const { data, error } = await supabase.from('product_type_i18n').select('ru, pt')
     if (error) {
@@ -1318,28 +1301,11 @@ export class SupabaseService {
   }
 
   // --- Recipes ---
-  // Возвращает только полноценно спарсенные рецепты (scraped_at IS NOT NULL).
-  static async getRecipes(): Promise<Recipe[]> {
-    const { data, error } = await supabase
-      .from('recipes')
-      .select('*')
-      .not('scraped_at', 'is', null)
-      .order('name_pt', { ascending: true })
-    if (error) throw error
-    return (data || []) as Recipe[]
-  }
-
-  static async getRecipeIngredients(recipeIds: number[]): Promise<RecipeIngredient[]> {
-    if (recipeIds.length === 0) return []
-    const { data, error } = await supabase
-      .from('recipe_ingredients')
-      .select('*')
-      .in('recipe_id', recipeIds)
-      .order('recipe_id', { ascending: true })
-      .order('position', { ascending: true })
-    if (error) throw error
-    return (data || []) as RecipeIngredient[]
-  }
+  // Список рецептов и их ингредиенты ЦЕЛИКОМ больше не грузятся в браузер:
+  // такой запрос упирался в лимит PostgREST на 1000 строк (ингредиенты доезжали
+  // для 79 рецептов из 4383, у остальных total=0 → missing=0 → «не хватает 0»).
+  // Вместо этого: getRecipeMatches — страница с сервера, getRecipeDetail — один рецепт
+  // при открытии карточки.
 
   // --- Recipe matching (считается на сервере) ---
   // Раньше вкладка «Рецепты» тянула все рецепты и все ингредиенты в браузер и
