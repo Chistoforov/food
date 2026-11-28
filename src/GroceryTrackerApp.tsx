@@ -86,7 +86,6 @@ const GroceryTrackerApp = () => {
   const [endingCountsByType, setEndingCountsByType] = useState<Record<string, number>>({})
   const [typeTranslations, setTypeTranslations] = useState<TypeTranslationMaps>(EMPTY_TRANSLATIONS)
   const [productImages, setProductImages] = useState<Map<number, string>>(new Map())
-  const [shelfLife, setShelfLife] = useState<Record<string, number>>({})
 
   useEffect(() => {
     if (!familyId) return
@@ -102,9 +101,6 @@ const GroceryTrackerApp = () => {
     SupabaseService.getProductImageMap(familyId)
       .then((m) => setProductImages(m))
       .catch((err) => console.error('product images failed:', err))
-    SupabaseService.getPerishableShelfLife()
-      .then((m) => setShelfLife(m))
-      .catch((err) => console.error('shelf life failed:', err))
   }, [familyId])
 
   const [sheet, setSheet] = useState<
@@ -140,29 +136,9 @@ const GroceryTrackerApp = () => {
     [typeStats],
   )
 
-  const availableTypes = useMemo(() => {
-    const set = new Set<string>([
-      // Basic pantry — assumed always available in a home kitchen.
-      'соль', 'вода', 'сахар', 'перец чёрный', 'перец черный',
-    ])
-    const dayMs = 24 * 60 * 60 * 1000
-    const defaultFreshDays = 45
-    const now = Date.now()
-    for (const p of processedProducts) {
-      if (!p.product_type) continue
-      if (p.status === 'ending-soon') continue
-      if (p.status === 'ok') { set.add(p.product_type); continue }
-      // 'irregular' / 'calculating': not enough cadence data for a forecast.
-      // Fall back to shelf-life-aware recency: perishables use their capped
-      // shelf life, everything else gets a generous default window.
-      if (!p.lastPurchase) continue
-      const days = shelfLife[p.product_type] ?? defaultFreshDays
-      if (now - Date.parse(p.lastPurchase) <= days * dayMs) {
-        set.add(p.product_type)
-      }
-    }
-    return set
-  }, [processedProducts, shelfLife])
+  // «Что есть дома» для рецептов больше не считается на клиенте: это делает
+  // RPC available_product_types / recipe_match (migration_recipe_match.sql),
+  // чтобы список и карточка рецепта не расходились в оценке «есть / нет».
 
   const lastSyncHours = useMemo(() => {
     if (receipts.length === 0) return null
@@ -293,7 +269,7 @@ const GroceryTrackerApp = () => {
         {tab === 'recipes' && (
           <>
             <AppHeader title={titles.recipes} />
-            <RecipesPage availableTypes={availableTypes} />
+            <RecipesPage familyId={familyId} typeTranslations={typeTranslations} />
           </>
         )}
         {tab === 'account' && (

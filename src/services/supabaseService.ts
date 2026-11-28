@@ -1,4 +1,4 @@
-import { supabase, Product, Receipt, ProductHistory, MonthlyStats, UserProfile, FamilyInvitation, Recipe, RecipeIngredient } from '../lib/supabase'
+import { supabase, Product, Receipt, ProductHistory, MonthlyStats, UserProfile, FamilyInvitation, Recipe, RecipeIngredient, RecipeMatch, RecipeMatchCounts, ShoppingSuggestion } from '../lib/supabase'
 
 export class SupabaseService {
   // Работа с продуктами
@@ -1339,6 +1339,130 @@ export class SupabaseService {
       .order('position', { ascending: true })
     if (error) throw error
     return (data || []) as RecipeIngredient[]
+  }
+
+  // --- Recipe matching (считается на сервере) ---
+  // Раньше вкладка «Рецепты» тянула все рецепты и все ингредиенты в браузер и
+  // упиралась в лимит PostgREST на 1000 строк: ингредиенты доезжали для 79
+  // рецептов из 4383, у остальных total=0 → missing=0 → «не хватает 0», что
+  // выглядело как «всё есть». Теперь матчинг делает RPC recipe_match.
+
+  /**
+   * Страница рецептов, отсортированная по тому, сколько продуктов надо докупить.
+   * @param tier    'all' | 'complete' (докупать нечего) | 'missing_one' | 'missing_many'
+   * @param search  поиск по названию (ru/pt) и категории
+   * @param includeTreats включать напитки и десерты (по умолчанию выключены)
+   */
+  static async getRecipeMatches(
+    familyId: number,
+    opts: {
+      lang?: 'ru' | 'pt'
+      tier?: 'all' | 'complete' | 'missing_one' | 'missing_many'
+      search?: string | null
+      includeTreats?: boolean
+      limit?: number
+      offset?: number
+    } = {},
+  ): Promise<{ rows: RecipeMatch[]; totalCount: number }> {
+    if (!familyId) return { rows: [], totalCount: 0 }
+    const { data, error } = await supabase.rpc('recipe_match', {
+      p_family_id: familyId,
+      p_lang: opts.lang ?? 'ru',
+      p_tier: opts.tier ?? 'all',
+      p_search: opts.search?.trim() ? opts.search.trim() : null,
+      p_include_treats: opts.includeTreats ?? false,
+      p_limit: opts.limit ?? 30,
+      p_offset: opts.offset ?? 0,
+    })
+    if (error) throw error
+    const rows = (data || []) as RecipeMatch[]
+    return { rows, totalCount: rows.length > 0 ? rows[0].total_count : 0 }
+  }
+
+  /** Счётчики для чипов фильтра. */
+  static async getRecipeMatchCounts(
+    familyId: number,
+    includeTreats = false,
+  ): Promise<RecipeMatchCounts> {
+    const empty: RecipeMatchCounts = { tier_all: 0, tier_complete: 0, tier_missing_one: 0, tier_missing_many: 0 }
+    if (!familyId) return empty
+    const { data, error } = await supabase.rpc('recipe_match_counts', {
+      p_family_id: familyId,
+      p_include_treats: includeTreats,
+    })
+    if (error) throw error
+    const row = Array.isArray(data) ? data[0] : data
+    return (row as RecipeMatchCounts) ?? empty
+  }
+
+  /**
+   * Один рецепт целиком для карточки: сам рецепт (с инструкциями) плюс ингредиенты.
+   * Грузится лениво при открытии — список держать ингредиенты для всех рецептов больше не должен.
+   */
+  static async getRecipeDetail(
+    recipeId: number,
+  ): Promise<{ recipe: Recipe; ingredients: RecipeIngredient[] } | null> {
+    const [recipeRes, ingRes] = await Promise.all([
+      supabase.from('recipes').select('*').eq('id', recipeId).maybeSingle(),
+      supabase
+        .from('recipe_ingredients')
+        .select('*')
+        .eq('recipe_id', recipeId)
+        .order('position', { ascending: true }),
+    ])
+    if (recipeRes.error) throw recipeRes.error
+    if (ingRes.error) throw ingRes.error
+    if (!recipeRes.data) return null
+    return {
+      recipe: recipeRes.data as Recipe,
+      ingredients: (ingRes.data || []) as RecipeIngredient[],
+    }
+  }
+
+  /**
+   * Типы продуктов, которые сейчас есть дома — та же логика, что в recipe_match
+   * (куплено в пределах срока годности), чтобы карточка рецепта и список
+   * не расходились в оценке «есть / нет».
+   */
+  static async getAvailableProductTypes(familyId: number): Promise<string[]> {
+    if (!familyId) return []
+    const { data, error } = await supabase.rpc('available_product_types', { p_family_id: familyId })
+    if (error) throw error
+    return ((data || []) as Array<{ product_type: string }>)
+      .map((r) => r.product_type)
+      .filter(Boolean)
+  }
+
+  /** Словарь кладовки: staple — считаем, что есть всегда; ignore — мусорный тип. */
+  static async getPantryTypes(): Promise<{ staples: Set<string>; ignored: Set<string> }> {
+    const { data, error } = await supabase.from('recipe_pantry_types').select('product_type, kind')
+    if (error) {
+      console.warn('recipe_pantry_types fetch failed:', error.message)
+      return { staples: new Set(), ignored: new Set() }
+    }
+    const staples = new Set<string>()
+    const ignored = new Set<string>()
+    for (const row of (data || []) as Array<{ product_type: string; kind: string }>) {
+      if (row.kind === 'staple') staples.add(row.product_type)
+      else if (row.kind === 'ignore') ignored.add(row.product_type)
+    }
+    return { staples, ignored }
+  }
+
+  /** «Купи это — откроется N рецептов»: что докупить с максимальной отдачей. */
+  static async getShoppingSuggestions(
+    familyId: number,
+    opts: { maxMissing?: number; includeTreats?: boolean; limit?: number } = {},
+  ): Promise<ShoppingSuggestion[]> {
+    if (!familyId) return []
+    const { data, error } = await supabase.rpc('shopping_suggestions', {
+      p_family_id: familyId,
+      p_max_missing: opts.maxMissing ?? 3,
+      p_include_treats: opts.includeTreats ?? false,
+      p_limit: opts.limit ?? 12,
+    })
+    if (error) throw error
+    return (data || []) as ShoppingSuggestion[]
   }
 
   // --- Catalog search (all PD products, not only bought) ---

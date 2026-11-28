@@ -132,3 +132,52 @@ export interface RecipeIngredient {
 export interface RecipeWithIngredients extends Recipe {
   ingredients: RecipeIngredient[]
 }
+
+/**
+ * Строка результата RPC `recipe_match` — совпадение рецепта с тем, что есть дома.
+ * Считается в Postgres (migration_recipe_match.sql): клиент больше не тянет
+ * 47k ингредиентов и не упирается в лимит PostgREST на 1000 строк.
+ *
+ * key_* считаются только по КЛЮЧЕВЫМ ингредиентам: специи, травы и базовая
+ * кладовка (recipe_pantry_types.kind='staple') исключены, мусорные типы
+ * классификатора ('ingredient', 'овощи', 'травы') — тоже.
+ */
+export interface RecipeMatch {
+  id: number
+  name_pt: string
+  name_ru: string | null
+  category: string | null
+  image_url: string | null
+  url: string
+  is_treat: boolean
+  key_total: number
+  key_matched: number
+  missing_count: number
+  /** Чего не хватает (product_type), уже без кладовки и мусора. */
+  missing_types: string[]
+  /** Из недостающего — то, что семья когда-либо покупала (знакомое, легко докупить). */
+  missing_known: string[]
+  tier: 'complete' | 'missing_one' | 'missing_many'
+  /** Сколько всего рецептов подходит под фильтр (для пагинации). */
+  total_count: number
+}
+
+/** Счётчики для чипов фильтра вкладки «Рецепты». */
+export interface RecipeMatchCounts {
+  tier_all: number
+  tier_complete: number
+  tier_missing_one: number
+  tier_missing_many: number
+}
+
+/** Подсказка «купи это — откроется N рецептов» (RPC `shopping_suggestions`). */
+export interface ShoppingSuggestion {
+  product_type: string
+  /** Рецептов, где это последний недостающий продукт — купил и готовь. */
+  unlocks_now: number
+  /** В скольких почти готовых рецептах продукт вообще участвует. */
+  appears_in: number
+  /** Покупалось ли это когда-нибудь раньше. */
+  ever_bought: boolean
+  example_recipe: string | null
+}

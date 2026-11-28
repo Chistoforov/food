@@ -8,9 +8,16 @@ interface RecipeRowProps {
   name: string
   category?: string | null
   imageUrl?: string | null
+  /** Сколько ключевых ингредиентов есть дома. */
   matched: number
+  /** Сколько ключевых ингредиентов в рецепте (без специй и кладовки). */
   total: number
   tier: MatchTier
+  /**
+   * Чего именно не хватает (product_type, уже переведённые для показа).
+   * Главное на строке: пользователю нужен список покупок, а не счёт «3/7».
+   */
+  missingTypes?: string[]
   lang?: 'ru' | 'pt'
   onClick?: () => void
   first?: boolean
@@ -22,6 +29,8 @@ const TIER_STYLE: Record<MatchTier, { bg: string; fg: string }> = {
   missing_many: { bg: 'rgba(150,150,150,0.14)', fg: 'var(--text-tertiary)' },
 }
 
+const MAX_SHOWN = 3
+
 export function RecipeRow({
   name,
   category,
@@ -29,20 +38,28 @@ export function RecipeRow({
   matched,
   total,
   tier,
+  missingTypes = [],
   lang = 'ru',
   onClick,
   first = false,
 }: RecipeRowProps) {
   const [hover, setHover] = useState(false)
   const interactive = typeof onClick === 'function'
-  const missing = total - matched
+  const missing = Math.max(total - matched, 0)
   const tierStyle = TIER_STYLE[tier]
+
   const label =
     tier === 'complete'
-      ? lang === 'pt' ? 'Tudo em casa' : 'Всё есть'
-      : tier === 'missing_one'
-        ? lang === 'pt' ? 'Falta 1' : 'Не хватает 1'
-        : lang === 'pt' ? `Faltam ${missing}` : `Не хватает ${missing}`
+      ? lang === 'pt' ? 'Dá para cozinhar' : 'Можно готовить'
+      : lang === 'pt' ? `Faltam ${missing}` : `Докупить ${missing}`
+
+  // Список покупок прямо в строке: короткий, с «+N» вместо длинного хвоста.
+  const shown = missingTypes.slice(0, MAX_SHOWN)
+  const rest = missingTypes.length - shown.length
+  const missingLine =
+    missingTypes.length > 0
+      ? shown.join(', ') + (rest > 0 ? (lang === 'pt' ? ` +${rest}` : ` +${rest}`) : '')
+      : null
 
   const handleKey = interactive
     ? (e: KeyboardEvent<HTMLDivElement>) => {
@@ -105,6 +122,17 @@ export function RecipeRow({
           <ImageIcon size={28} strokeWidth={1.5} color="var(--text-disabled)" />
         )}
       </div>
+
+      {missingLine && (
+        <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'baseline' }}>
+          <span style={{ font: 'var(--type-meta)', color: 'var(--text-tertiary)', flex: 'none' }}>
+            {lang === 'pt' ? 'Comprar:' : 'Купить:'}
+          </span>
+          <span style={{ font: 'var(--type-meta)', color: 'var(--text-secondary)', wordBreak: 'break-word' }}>
+            {missingLine}
+          </span>
+        </div>
+      )}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)' }}>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
